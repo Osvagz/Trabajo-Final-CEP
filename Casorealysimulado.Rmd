@@ -1,0 +1,328 @@
+---
+title: "Caso real y simulado Trabajo final CEP"
+author: "Osvaldo González y Catalina Montecinos"
+output:
+  html_document:
+    df_print: paged
+header-includes:
+- \usepackage{booktabs}
+- \usepackage{longtable}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r, message=FALSE}
+library(dplyr)
+library(qcc)
+library(boot)
+library(knitr)
+library(nortest)
+
+```
+
+
+
+
+# Ejercicio 1
+
+
+## Contexto 
+
+Esta base de datos trata sobre el desarrollo y fabricación de un API (Ingrediente Farmacéutico Activo), en el cual el principal enfoque es cumplir con las especificaciones del cliente (LSL y USL) para las características de calidad del producto. El objetivo es analizar cómo la variabilidad del proceso puede ser controlada para asegurar que los límites de control naturales** (LCL y UCL) sean más estrictos que las especificaciones del cliente, lo que mejora la capacidad del proceso y reduce la probabilidad de fallos.
+
+
+## Diccionario de Variables
+
+* **Impurity-1 :** Es la cantidad de una impureza específica detectada en el ingrediente farmacéutico activo (API). Se mide en porcentaje y su valor no debe superar el Límite Superior de Especificación (USL), que en este caso es 0.20%.
+  
+* **Any other individual impurity (Any_imp):** Se refiere a la cualquier otra impureza individual detectada en el API que no se corresponde con *Impurity-1*. Este valor también se mide en porcentaje, y su valor no debe superar el USL de 0.10%.
+  
+* **Total impurities (Tot_imp)**: Representa el porcentaje total de impurezas presentes en el API, incluyendo *Impurity-1* y otras impurezas. El límite superior de especificación para Total impurities es 0.50%, lo que significa que el valor de esta variable debe ser menor o igual a este valor para cumplir con las especificaciones.
+
+* **Assay (Ensayo):** Este parámetro se refiere a la concentración total del principio activo en el API. Se mide como un porcentaje de la cantidad total esperada del principio activo y tiene un rango de especificación entre 98% y 102%, con un objetivo central de 100$\%$. Un valor fuera de este rango indica que el API no cumple con los estándares de calidad establecidos.
+
+
+
+
+
+
+```{r, comment=NA,warning=FALSE}
+
+
+txt <- "01	0	0,06	0,12	100,8
+02	0	0,04	0,1	100,8
+03	0	0,04	0,08	101,5
+04	0	0,04	0,09	101,5
+05	0,033	0,04	0,09	101,5
+06	0,029	0,05	0,09	101,3
+07	0,032	0,05	0,1	100,9
+08	0,036	0,05	0,09	100,6
+09	0,035	0,04	0,09	100,6
+10	0,039	0,04	0,1	100,4
+11	0	0,04	0,1	100,8
+12	0,03	0,04	0,09	100,1
+13	0	0,04	0,09	100,7
+14	0,025	0,04	0,08	100,4
+15	0,027	0,04	0,09	100,4
+16	0,026	0,04	0,09	100,3
+17	0,038	0,03	0,08	98,9
+18	0,027	0,04	0,07	100,3
+19	0,026	0,04	0,08	100,3
+20	0	0,03	0,07	100,3
+21	0	0,03	0,08	100,3
+22	0,037	0,04	0,11	100,2
+23	0,03	0,04	0,08	100,8
+24	0,02	0,05	0,12	100,8
+25	0,02	0,06	0,11	99,5
+26	0,02	0,05	0,1	100,7
+27	0,022	0,05	0,1	100,4
+28	0,025	0,04	0,07	100,4
+29	0,024	0,05	0,08	100,8
+30	0,02	0,05	0,1	100,7
+31	0,02	0,05	0,1	100,7
+32	0,02	0,04	0,07	100,4
+33	0,02	0,06	0,08	100,0
+34	0,02	0,04	0,09	100,3
+35	0,024	0,05	0,11	100,7
+36	0,021	0,05	0,09	100,7
+37	0,03	0,03	0,09	100,7
+38	0,03	0,03	0,08	100,6
+39	0,02	0,04	0,07	100,0
+40	0,022	0,03	0,07	100,7
+41	0,022	0,04	0,07	100,8
+42	0,026	0,04	0,08	100,3
+43	0,0405	0,05	0,11	100,3
+44	0,03	0,04	0,09	100,9
+45	0,02	0,04	0,08	100,5
+46	0,02	0,04	0,08	100,5
+47	0,023	0,05	0,12	101,2
+48	0,02	0,04	0,09	100,6
+49	0,02	0,04	0,1	100,7
+50	0,02	0,04	0,08	100,6
+51	0,03	0,04	0,11	101,1
+52	0,02	0,04	0,08	101,0
+53	0,02	0,04	0,12	101,1"
+
+df <- read.table(text = txt, sep = "\t", header = FALSE, dec = ",",
+                 col.names = c("batch","impurity1","any_imp","tot_imp","assay"))
+
+ad.test(df$impurity1)  
+ad.test(df$any_imp)    
+ad.test(df$tot_imp)    
+ad.test(df$assay)      
+
+# ---- 2) Fase I: cartas I–MR ----
+# I (individuales)
+qcc(df$impurity1, type = "xbar.one", plot = TRUE, title = "I chart — Impurity-1")
+qcc(df$assay,     type = "xbar.one", plot = TRUE, title = "I chart — Assay")
+
+# MR (pares solapados n=2) con límites D3/D4
+plot_MR <- function(x, ttl = "MR chart"){
+  MR <- abs(diff(x))
+  MRbar <- mean(MR, na.rm = TRUE)
+  D3 <- 0; D4 <- 3.267  # n=2
+  qcc(MR,
+      type   = "xbar.one",
+      center = MRbar,
+      limits = c(D3*MRbar, D4*MRbar),
+      title  = ttl,
+      xlab   = "Par solapado (2..n)",
+      ylab   = "MR = |x_i - x_{i-1}|")
+}
+plot_MR(df$impurity1, "MR chart (n=2) — Impurity-1")
+plot_MR(df$assay,     "MR chart (n=2) — Assay")
+
+# ---- 3) PCI no normal por cuantiles + IC 95% bootstrap ----
+q <- function(x,p) quantile(x, probs = p, type = 8, na.rm = TRUE)
+
+# Unilateral (USL)
+cpu_Q_one <- function(x, USL){
+  med <- q(x, 0.5); qU <- q(x, 0.99865)
+  (USL - med) / (qU - med)
+}
+# Bilateral (LSL, USL)
+cpk_Q_two <- function(x, LSL, USL){
+  qL <- q(x, 0.00135); med <- q(x, 0.5); qU <- q(x, 0.99865)
+  min((USL - med)/(qU - med), (med - LSL)/(med - qL))
+}
+
+
+boot_ci <- function(x, statfun, R=5000, seed=123){
+  set.seed(seed); n <- length(x)
+  t <- replicate(R, {
+    idx <- sample.int(n, n, replace = TRUE)
+    statfun(x[idx])
+  })
+  qs <- unname(quantile(t, c(0.025, 0.975), na.rm = TRUE))
+  data.frame(est = statfun(x), L = qs[1], U = qs[2])
+}
+
+# Especificaciones
+USL_imp1 <- 0.20; USL_any <- 0.10; USL_tot <- 0.50
+LSL_assay <- 98;  USL_assay <- 102
+
+# Cálculo
+res <- dplyr::bind_rows(
+  boot_ci(df$impurity1, function(z) cpu_Q_one(z, USL_imp1)) %>% mutate(variable = "Impurity-1 (USL 0.20%)"),
+  boot_ci(df$any_imp,   function(z) cpu_Q_one(z, USL_any )) %>% mutate(variable = "Any other impurity (USL 0.10%)"),
+  boot_ci(df$tot_imp,   function(z) cpu_Q_one(z, USL_tot )) %>% mutate(variable = "Total impurities (USL 0.50%)"),
+  boot_ci(df$assay,     function(z) cpk_Q_two(z, LSL_assay, USL_assay)) %>% mutate(variable = "Assay (98–102%)")
+) %>%
+  relocate(variable, .before = 1) %>%
+  mutate(n = nrow(df), .after = variable) %>%
+  mutate(decision = ifelse(est >= 1.33, "Capaz (1.33)", "No capaz (<1.33)")) %>%
+  relocate(variable, n, est, L, U, decision) %>%
+  rename(`Cpk^(Q)` = est, `LI 95%` = L, `LS 95%` = U) %>%
+  mutate(across(where(is.numeric), ~round(.x, 3)))
+
+print(res)
+
+
+mu <- mean(df$assay); s <- sd(df$assay)
+Cp_norm  <- (USL_assay - LSL_assay)/(6*s)
+Cpk_norm <- min((USL_assay - mu)/(3*s), (mu - LSL_assay)/(3*s))
+round(c(Cp_norm = Cp_norm, Cpk_norm = Cpk_norm), 3)
+
+# ---- 5) Tabla LaTeX ----
+kable(res, format = "latex", booktabs = TRUE,
+      caption = "Capacidad no normal por cuantiles (Clements) con IC 95\\% bootstrap",
+      col.names = c("Variable","n","$\\widehat{C}_{\\cdot}^{(Q)}$","LI 95\\%","LS 95\\%","Decisión"))
+```
+
+### Comparación de Capacidad (Normalidad vs Cuantiles)
+
+* Los resultados de la prueba de normalidad Anderson-Darling muestran que todas las variables (Impurity-1, Any other impurity, Total impurities y Assay) rechazaron la hipótesis de normalidad (p-valores < 0.05). Esto indica que los datos no siguen una distribución normal**, lo que hace inapropiado el uso de los índices clásicos de capacidad (Cp y Cpk), que asumen normalidad en los datos.
+
+* En lugar de usar los índices tradicionales, se optó por índices basados en cuantiles (Clements)** para las variables no normales, lo cual es más adecuado en estos casos. Los índices cuantílicos (como \(C_p^{(Q)}\) y \(C_{pk}^{(Q)}\)) son robustos frente a datos con asimetrías o colas pesadas, y bootstrap fue utilizado para calcular los intervalos de confianza de estos índices.
+
+* La aplicación de estas técnicas no paramétricas proporcionó estimaciones más confiables de la capacidad del proceso para las variables no normales, en comparación con los índices clásicos de Cp y Cpk, que hubieran dado resultados erróneos debido al rechazo de la normalidad.
+
+* Para las variables que son normales o casi normales, los índices tradicionales de Cp y Cpk siguen siendo adecuados, y no es necesario recurrir a enfoques alternativos como los índices cuantílicos.
+
+
+### Estabilidad (Fase I)
+
+-   **Impurity-1**
+    -   La carta I muestra varios puntos por debajo del LCL asociados a valores cero.
+    -   Interpretación: corresponde a piso natural/censura en 0 .
+
+-   **Assay**
+    -   Se observan algunas señales de inestabilidad , con un mínimo cercano a 98.9 %.
+    
+-   **Any other impurity** y **Total impurities**
+    -   Comportamiento **estable**; sin patrones relevantes.
+
+### Capacidad del proceso 
+
+-   **Impurity-1 **
+    -   C_pu\^(Q) muy por sobre 1.33 y límite inferior del IC 95 % también \> 1.33.
+    -   Conclusión: probabilidad de exceder USL es muy baja.
+-   **Any other individual impurity**:
+    -   C_pu\^(Q) \> 1.33 con IC 95 % sobre el umbral.
+    -   Conclusión: capaz con margen razonable (mediana en torno a 0.04 % y máximos muy por debajo de 0.10 %).
+-   **Total impurities**
+    -   C_pu\^(Q) muy alto (IC completo por encima de 1.33).
+    -   Conclusión: muy capaz; los valores típicos están entre 0.09–0.11 %, muy lejos de 0.50 %.
+-   **Assay**
+    -   C_pk\^(Q) $\approx$ *\*1.5\*\* y límite inferior del IC 95 % $\ge$ 1.33.
+    -   Conclusión: capaz bilateralmente. Frente al enfoque normal (Cp/Cpk) se observa Cp $>$ Cp, lo que sugiere un ligero descentrado hacia valores sobre 100 %, aunque dentro de especificación.
+
+
+# Ejercicio 2 
+
+-   **Generación de datos:** $n = 300$ observaciones simuladas desde una **Birnbaum–Saunders** con parámetros $\alpha = 0.25$ (forma, asimetría a la derecha) y $\beta = 100$ (escala/mediana).
+-   **Especificaciones:** $\text{LSL} = 90$, $\text{USL} = 110$ (objetivo en torno a 100).
+-   **Objetivo del ejercicio:** comparar la capacidad **asumiendo normalidad** (Cp/Cpk clásicos) versus la capacidad **no normal** por **cuantiles (Clements)** con **IC 95 % por bootstrap** para $C_{pk}^{(Q)}$.
+
+```{r, comment=NA,warning=FALSE}
+
+## --- Generador BS (fallback) ---
+
+rbs_fallback <- function(n, alpha, beta) {
+  z <- rnorm(n)
+  beta * ( (alpha*z/2 + sqrt((alpha*z/2)^2 + 1))^2 )
+}
+
+## --- Parámetros y datos simulados ---
+set.seed(123)
+n  <- 300
+alpha <- 0.25    # forma
+beta  <- 100     # escala (mediana)
+LSL <- 90; USL <- 110
+
+
+x <- rbs_fallback(n, alpha = alpha, beta = beta)
+
+ad.test(x) 
+
+
+## --- Índices normales 
+cp_normal  <- function(z) (USL - LSL)/(6*sd(z))
+cpk_normal <- function(z){
+  mu <- mean(z); s <- sd(z)
+  min((USL - mu)/(3*s), (mu - LSL)/(3*s))
+}
+
+## --- Índices por cuantiles 
+q00135 <- function(z) quantile(z, 0.00135, type = 8)
+q99865 <- function(z) quantile(z, 0.99865, type = 8)
+q050   <- function(z) quantile(z, 0.5,     type = 8)
+
+cp_q  <- function(z) (USL - LSL)/(q99865(z) - q00135(z))
+cpk_q <- function(z){
+  qL <- q00135(z); qU <- q99865(z); qM <- q050(z)
+  min((USL - qM)/(qU - qM), (qM - LSL)/(qM - qL))
+}
+
+## --- Cálculo puntual ---
+cp_n   <- cp_normal(x);   cpk_n  <- cpk_normal(x)
+cp_qv  <- cp_q(x);        cpk_qv <- cpk_q(x)
+
+## --- Bootstrap percentil para Cpk^(Q) ---
+stat_cpkq <- function(data, idx) cpk_q(data[idx])
+bt        <- boot(data = x, statistic = stat_cpkq, R = 2000)
+ci_perc   <- unname(boot.ci(bt, type = "perc")$percent[4:5])  # [LI, LS]
+
+## --- Salida ---
+res <- list(
+  cp_normal      = cp_n,
+  cpk_normal     = cpk_n,
+  cp_quantile    = cp_qv,
+  cpk_quantile   = cpk_qv,
+  CI95_cpk_quantile = ci_perc
+)
+print(res)
+```
+
+
+
+### Comparación de los Índices Clásicos vs Cuantílicos
+
+#### **Cp (Clásico vs Cuantílico)**:
+
+   * El Cp clásico (0.1303) es ligeramente superior al Cp cuantílico (0.1222). Sin embargo, ambos valores están muy por debajo de 1.33, lo que indica que el proceso no es capaz de cumplir con las especificaciones. El uso de índices cuantílicos ha mostrado una estimación más robusta, aunque la capacidad del proceso sigue siendo insuficiente.
+        
+#### **Cpk (Clásico vs Cuantílico)**:
+
+   * El Cpk clásico (0.0818) es incluso más bajo que el Cpk cuantílico (0.0914), lo que refleja el descentrado del proceso. Ambos índices siguen siendo muy bajos, lo que indica que el proceso no está centrado ni es capaz de cumplir con las especificaciones.
+        
+   * Comparación: Los índices cuantílicos no muestran una mejoría drástica en comparación con los índices clásicos en términos de capacidad. Sin embargo, los índices cuantílicos proporcionan una estimación más precisa y robusta para datos no normales.
+        
+#### **Intervalo de Confianza Bootstrap**:
+
+   * El intervalo de confianza del Cpk cuantílico muestra que la incertidumbre en la estimación es bastante amplia, lo que es esperado debido a la variabilidad de los datos. No obstante, este IC 95% sigue sugiriendo que el proceso tiene una capacidad baja.
+
+
+
+
+
+
+
+
+
+
+
+
+
